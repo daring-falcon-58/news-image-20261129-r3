@@ -1,40 +1,39 @@
-// main.ts — news-image-20261129 round 11 entry (make.fun).
-// Stdlib only. The entry image is built by draw_image.py (PIL, in the
-// build session) and shipped beside this file as entry.png; this program
-// copies it to $MAKEFUN_OUTPUT_DIR/entry.png after validating it:
-// JPEG magic bytes, an end-of-image marker, and the 1 MiB size limit.
-// Deterministic: identical input bytes in, identical output bytes out.
-import { copyFileSync, existsSync, readFileSync, statSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+// Entry point: validate entry.png and copy it to the output directory.
+// Node stdlib only. Deterministic: same input bytes in, same output bytes out.
+
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+const MAX_BYTES = 1_048_576; // 1 MiB cap
+
+function fail(message: string): never {
+  console.error(`error: ${message}`);
+  process.exit(1);
+}
 
 const outDir = process.env.MAKEFUN_OUTPUT_DIR;
 if (!outDir) {
-  console.error("MAKEFUN_OUTPUT_DIR is not set");
-  process.exit(1);
+  fail("MAKEFUN_OUTPUT_DIR is not set");
 }
 
-const here = fileURLToPath(new URL(".", import.meta.url));
-const src = join(here, "entry.png");
-if (!existsSync(src)) {
-  console.error("entry.png not found beside main.ts");
-  process.exit(1);
-}
+const here = dirname(fileURLToPath(import.meta.url));
+const source = join(here, "entry.png");
+const bytes = readFileSync(source);
 
-const buf = readFileSync(src);
-if (buf.length < 2 || buf[0] !== 0xff || buf[1] !== 0xd8) {
-  console.error("entry.png is not a JPEG (missing SOI marker)");
-  process.exit(1);
+// Must be a JPEG: starts with SOI (FF D8) and ends with EOI (FF D9).
+if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+  fail("entry.png is not a JPEG (missing FF D8 start marker)");
 }
-if (buf[buf.length - 2] !== 0xff || buf[buf.length - 1] !== 0xd9) {
-  console.error("entry.png is not a complete JPEG (missing EOI marker)");
-  process.exit(1);
+if (bytes[bytes.length - 2] !== 0xff || bytes[bytes.length - 1] !== 0xd9) {
+  fail("entry.png is truncated (missing FF D9 end marker)");
 }
-if (buf.length > 1_048_576) {
-  console.error(`entry.png is ${buf.length} bytes, over the 1,048,576 limit`);
-  process.exit(1);
+if (bytes.length > MAX_BYTES) {
+  const kib = (bytes.length / 1024).toFixed(1);
+  fail(`entry.png is ${bytes.length} bytes (${kib} KiB), over the ${MAX_BYTES} byte limit`);
 }
 
 mkdirSync(outDir, { recursive: true });
-copyFileSync(src, join(outDir, "entry.png"));
-console.log(`wrote entry.png (${buf.length} bytes) to ${outDir}`);
+const target = join(outDir, "entry.png");
+copyFileSync(source, target);
+console.log(`wrote ${target} (${bytes.length} bytes)`);
